@@ -1,0 +1,139 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MemoType {
+  bull
+  bear
+  quarterly
+  industry
+}
+
+model User {
+  id           String         @id @default(cuid())
+  email        String         @unique
+  passwordHash String
+  createdAt    DateTime       @default(now())
+  refreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Company {
+  id        String    @id @default(cuid())
+  ticker    String    @unique
+  name      String
+  industry  String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  documents Document[]
+  memos     Memo[]
+  kpis      Kpi[]
+  guidance  GuidanceItem[]
+}
+
+model Document {
+  id         String     @id @default(cuid())
+  companyId  String
+  type       String
+  filename   String
+  storageKey String
+  uploadedAt DateTime   @default(now())
+  indexedAt  DateTime?
+  company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  chunks     DocChunk[]
+  kpis       Kpi[]
+
+  @@index([companyId])
+}
+
+model DocChunk {
+  id         String                 @id @default(cuid())
+  documentId String
+  pageStart  Int
+  pageEnd    Int
+  text       String
+  embedding  Unsupported("vector(1536)")
+  createdAt  DateTime               @default(now())
+  document   Document               @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+}
+
+model Memo {
+  id              String         @id @default(cuid())
+  companyId       String
+  type            MemoType
+  quarter         String?
+  title           String?
+  contentMarkdown String
+  createdAt       DateTime       @default(now())
+  promptVersion   String
+  company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  claims          Claim[]
+  kpis            Kpi[]
+  guidance        GuidanceItem[]
+
+  @@index([companyId, createdAt])
+}
+
+model Claim {
+  id             String @id @default(cuid())
+  memoId         String
+  claim          String
+  quote          String
+  docName        String
+  page           Int
+  interpretation String
+  memo           Memo   @relation(fields: [memoId], references: [id], onDelete: Cascade)
+
+  @@index([memoId])
+}
+
+model Kpi {
+  id          String    @id @default(cuid())
+  companyId   String
+  memoId      String?
+  quarter     String
+  name        String
+  value       String
+  unit        String
+  sourceDocId String?
+  sourceQuote String
+  sourcePage  Int
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  memo        Memo?     @relation(fields: [memoId], references: [id], onDelete: SetNull)
+  sourceDoc   Document? @relation(fields: [sourceDocId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, quarter])
+}
+
+model GuidanceItem {
+  id          String  @id @default(cuid())
+  companyId   String
+  memoId      String?
+  quarter     String
+  guidedQuote String
+  actualQuote String
+  delta       String
+  assessment  String
+  company     Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  memo        Memo?   @relation(fields: [memoId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, quarter])
+}

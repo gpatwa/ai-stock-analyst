@@ -1,0 +1,21 @@
+{
+  "name": "ai-stock-analyst",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "dev": "pnpm --filter @ai-stock-analyst/shared build && pnpm --parallel --filter @ai-stock-analyst/api --filter @ai-stock-analyst/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm --filter @ai-stock-analyst/shared build && pnpm --filter @ai-stock-analyst/api typecheck && pnpm --filter @ai-stock-analyst/web typecheck",
+    "lint": "pnpm -r lint",
+    "db:generate": "pnpm --filter @ai-stock-analyst/api db:generate",
+    "db:migrate": "pnpm --filter @ai-stock-analyst/api db:migrate",
+    "db:seed": "pnpm --filter @ai-stock-analyst/api db:seed"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "concurrently": "^9.1.2",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2"
+  }
+}
