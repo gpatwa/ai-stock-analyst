@@ -1,15 +1,12 @@
 import crypto from "node:crypto";
-import { Prisma } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { documentSchema, documentTypes, idSchema } from "@ai-stock-analyst/shared";
-import { requireUser } from "../../auth/requireUser.js";
+import { getOwnedCompany, getOwnedDocument } from "../../auth/ownership.js";
 import { prisma } from "../../db/prisma.js";
 import { HttpError, sendError, toIsoDate } from "../../lib/http.js";
 import { storage } from "../../storage/storage.js";
-import { chunkPageTexts } from "../../workers/chunk.js";
-import { createEmbeddings } from "../../workers/embeddings.js";
-import { extractPageTexts } from "../../workers/pdf.js";
+import { enqueueDocumentIndex } from "../../workers/index-document.js";
 
 const documentTypeSchema = z.enum(documentTypes);
 const uploadParamsSchema = z.object({ companyId: idSchema });
@@ -23,6 +20,10 @@ function serializeDocument(document: {
   storageKey: string;
   uploadedAt: Date;
   indexedAt: Date | null;
+  indexStatus: string;
+  indexError: string | null;
+  indexStartedAt: Date | null;
+  indexCompletedAt: Date | null;
   _count?: { chunks: number };
 }) {
   return documentSchema.parse({
@@ -33,6 +34,10 @@ function serializeDocument(document: {
     storageKey: document.storageKey,
     uploadedAt: toIsoDate(document.uploadedAt),
     indexedAt: toIsoDate(document.indexedAt),
+    indexStatus: document.indexStatus,
+    indexError: document.indexError,
+    indexStartedAt: toIsoDate(document.indexStartedAt),
+    indexCompletedAt: toIsoDate(document.indexCompletedAt),
     chunkCount: document._count?.chunks
   });
 }
@@ -40,8 +45,8 @@ function serializeDocument(document: {
 export async function documentRoutes(app: FastifyInstance) {
   app.get("/api/companies/:companyId/documents", async (request, reply) => {
     try {
-      requireUser(request);
       const { companyId } = uploadParamsSchema.parse(request.params);
+      await getOwnedCompany(request, companyId);
       const documents = await prisma.document.findMany({
         where: { companyId },
         orderBy: { uploadedAt: "desc" },
@@ -56,20 +61,21 @@ export async function documentRoutes(app: FastifyInstance) {
 
   app.post("/api/companies/:companyId/documents", async (request, reply) => {
     try {
-      requireUser(request);
       const { companyId } = uploadParamsSchema.parse(request.params);
-      const company = await prisma.company.findUnique({ where: { id: companyId } });
-      if (!company) throw new HttpError(404, "Company not found");
+      await getOwnedCompany(request, companyId);
 
       const file = await request.file();
       if (!file) throw new HttpError(400, "Multipart file is required");
 
       const type = documentTypeSchema.parse(readMultipartField(file.fields, "type"));
+      const filename = safeFilename(file.filename);
+      if (!isSupportedDocument(filename, file.mimetype)) {
+        throw new HttpError(400, "Only PDF, plain-text, or Markdown documents are supported");
+      }
       const body = await file.toBuffer();
       if (body.byteLength === 0) throw new HttpError(400, "Uploaded file is empty");
 
       const documentId = crypto.randomUUID();
-      const filename = safeFilename(file.filename);
       const storageKey = `${companyId}/${documentId}/${filename}`;
       await storage.putObject(storageKey, body, file.mimetype);
 
@@ -92,44 +98,16 @@ export async function documentRoutes(app: FastifyInstance) {
 
   app.post("/api/documents/:documentId/index", async (request, reply) => {
     try {
-      requireUser(request);
       const { documentId } = documentParamsSchema.parse(request.params);
-      const document = await prisma.document.findUnique({ where: { id: documentId } });
-      if (!document) throw new HttpError(404, "Document not found");
+      await getOwnedDocument(request, documentId);
+      await enqueueDocumentIndex(documentId);
 
-      const buffer = await storage.getObjectBuffer(document.storageKey);
-      const pages = await extractPageTexts(buffer, document.filename);
-      const chunks = chunkPageTexts(pages);
-      if (chunks.length === 0) throw new HttpError(400, "No indexable text was found in this document");
-
-      const embeddings = await createEmbeddings(chunks.map((chunk) => chunk.text));
-
-      await prisma.$transaction(async (tx) => {
-        await tx.docChunk.deleteMany({ where: { documentId } });
-
-        for (let index = 0; index < chunks.length; index += 1) {
-          const chunk = chunks[index];
-          const embedding = embeddings[index];
-          if (!chunk || !embedding) continue;
-
-          await tx.$executeRaw`
-            INSERT INTO "DocChunk" ("id", "documentId", "pageStart", "pageEnd", "text", "embedding")
-            VALUES (${crypto.randomUUID()}, ${documentId}, ${chunk.pageStart}, ${chunk.pageEnd}, ${chunk.text}, ${vectorLiteral(embedding)}::vector)
-          `;
-        }
-
-        await tx.document.update({
-          where: { id: documentId },
-          data: { indexedAt: new Date() }
-        });
-      });
-
-      const indexed = await prisma.document.findUniqueOrThrow({
+      const queued = await prisma.document.findUniqueOrThrow({
         where: { id: documentId },
         include: { _count: { select: { chunks: true } } }
       });
 
-      return serializeDocument(indexed);
+      return reply.status(202).send(serializeDocument(queued));
     } catch (error) {
       return sendError(reply, error);
     }
@@ -150,6 +128,8 @@ function safeFilename(filename: string) {
   return cleaned || "document";
 }
 
-function vectorLiteral(vector: number[]) {
-  return Prisma.raw(`'[${vector.join(",")}]'`);
+function isSupportedDocument(filename: string, mimetype: string) {
+  const extensionSupported = /\.(pdf|txt|md)$/i.test(filename);
+  const mimeSupported = ["application/pdf", "text/plain", "text/markdown", "application/octet-stream"].includes(mimetype);
+  return extensionSupported && mimeSupported;
 }

@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const documentTypes = ["10-K", "10-Q", "PR", "slides", "transcript"] as const;
 export const memoTypes = ["bull", "bear", "quarterly", "industry"] as const;
+export const memoActions = ["add", "hold", "trim", "exit", "hedge", "watchlist", "pass", "wait_for_proof", "re_underwrite"] as const;
+export const memoHorizons = ["days", "weeks", "quarters", "years"] as const;
 
 export const idSchema = z.string().min(1);
 export const quarterSchema = z
@@ -36,6 +38,10 @@ export const documentSchema = z.object({
   storageKey: z.string(),
   uploadedAt: z.string(),
   indexedAt: z.string().nullable().optional(),
+  indexStatus: z.enum(["not_indexed", "indexing", "indexed", "failed"]).default("not_indexed"),
+  indexError: z.string().nullable().optional(),
+  indexStartedAt: z.string().nullable().optional(),
+  indexCompletedAt: z.string().nullable().optional(),
   chunkCount: z.number().int().nonnegative().optional()
 });
 
@@ -59,6 +65,17 @@ export const memoKpiSchema = z.object({
   page: z.number().int().positive()
 });
 
+const analysisKpiSchema = memoKpiSchema.extend({ docName: z.string().min(1) });
+
+export const memoDecisionSchema = z.object({
+  action: z.enum(memoActions),
+  horizon: z.enum(memoHorizons),
+  confidence: z.number().int().min(0).max(100),
+  thesis: z.string().min(1),
+  catalysts: z.array(z.object({ text: z.string().min(1), timing: z.string().min(1) })).default([]),
+  falsifiers: z.array(z.object({ text: z.string().min(1), trigger: z.string().min(1) })).default([])
+});
+
 export const guidanceItemSchema = z.object({
   id: z.string().optional(),
   quarter: quarterSchema,
@@ -71,8 +88,9 @@ export const guidanceItemSchema = z.object({
 export const analysisJsonSchema = z.object({
   title: z.string().min(1),
   summaryMarkdown: z.string().min(1),
+  decision: memoDecisionSchema,
   claims: z.array(memoClaimSchema).min(1),
-  kpis: z.array(memoKpiSchema).default([]),
+  kpis: z.array(analysisKpiSchema).default([]),
   guidance: z.array(guidanceItemSchema).default([])
 });
 
@@ -84,6 +102,7 @@ export const memoSchema = z.object({
   contentMarkdown: z.string(),
   createdAt: z.string(),
   promptVersion: z.string(),
+  decision: memoDecisionSchema.optional(),
   title: z.string().optional(),
   claims: z.array(memoClaimSchema).default([]),
   kpis: z.array(memoKpiSchema).default([]),
@@ -125,6 +144,7 @@ export type UpdateCompanyInput = z.infer<typeof updateCompanySchema>;
 export type DocumentRecord = z.infer<typeof documentSchema>;
 export type Memo = z.infer<typeof memoSchema>;
 export type AnalysisJson = z.infer<typeof analysisJsonSchema>;
+export type MemoDecision = z.infer<typeof memoDecisionSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type AuthResponse = z.infer<typeof authResponseSchema>;

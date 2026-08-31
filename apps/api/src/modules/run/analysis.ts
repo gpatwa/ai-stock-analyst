@@ -4,7 +4,7 @@ import { HttpError } from "../../lib/http.js";
 import { getOpenAIClient } from "../../workers/embeddings.js";
 import type { RetrievedChunk } from "./retrieval.js";
 
-export const promptVersion = "quote-first-v1";
+export const promptVersion = "quote-first-v2-analyst-decision";
 
 export async function runQuoteFirstAnalysis(options: {
   type: MemoType;
@@ -42,12 +42,16 @@ export async function runQuoteFirstAnalysis(options: {
           `{
   "title": "short memo title",
   "summaryMarkdown": "markdown summary using bullets where useful",
+  "decision": {"action": "watchlist", "horizon": "quarters", "confidence": 50, "thesis": "...", "catalysts": [{"text": "...", "timing": "..."}], "falsifiers": [{"text": "...", "trigger": "..."}]},
   "claims": [{"claim": "...", "quote": "exact source quote", "docName": "...", "page": 1, "interpretation": "..."}],
   "kpis": [{"name": "...", "value": "...", "unit": "...", "quarter": "2026Q1", "sourceQuote": "exact quote", "docName": "...", "page": 1}],
   "guidance": [{"quarter": "2026Q1", "guidedQuote": "exact guidance quote", "actualQuote": "exact actual quote", "delta": "...", "assessment": "..."}]
 }`,
           "Rules:",
           "- Do not invent document names, pages, quotes, KPI values, or guidance.",
+          "- Action must be add, hold, trim, exit, hedge, watchlist, pass, wait_for_proof, or re_underwrite.",
+          "- Without live price, estimates, and portfolio context, prefer watchlist, wait_for_proof, or re_underwrite over add or exit.",
+          "- Catalysts and falsifiers must be concrete and tied to the supplied evidence; do not invent dates.",
           "- Every claim must include quote, docName, page, and interpretation.",
           "- KPI and guidance arrays may be empty when the sources do not support them.",
           "- Use quarter strings like 2026Q1.",
@@ -70,7 +74,7 @@ export async function runQuoteFirstAnalysis(options: {
   }
 
   const analysis = analysisJsonSchema.parse(parsed);
-  enforceQuoteFirst(analysis);
+  enforceQuoteFirst(analysis, options.chunks);
   return analysis;
 }
 
@@ -83,10 +87,35 @@ function goalForType(type: MemoType, quarter?: string) {
   return "Analyze industry positioning with quote-backed evidence.";
 }
 
-function enforceQuoteFirst(analysis: AnalysisJson) {
+function enforceQuoteFirst(analysis: AnalysisJson, chunks: RetrievedChunk[]) {
   for (const claim of analysis.claims) {
     if (!claim.quote.trim() || !claim.docName.trim() || !claim.page) {
       throw new HttpError(502, "Quote-first validation failed: every claim needs quote, docName, and page");
     }
+
+    if (!hasSourceQuote(claim.quote, claim.docName, claim.page, chunks)) {
+      throw new HttpError(502, "Quote-first validation failed: claim quote does not match the cited source page");
+    }
   }
+
+  for (const kpi of analysis.kpis) {
+    if (!hasSourceQuote(kpi.sourceQuote, kpi.docName, kpi.page, chunks)) {
+      throw new HttpError(502, "Source validation failed: KPI quote does not match the cited source page");
+    }
+  }
+}
+
+function hasSourceQuote(quote: string, docName: string, page: number, chunks: RetrievedChunk[]) {
+  const normalizedQuote = normalizeEvidence(quote);
+  return chunks.some(
+    (chunk) =>
+      chunk.docName === docName &&
+      page >= chunk.pageStart &&
+      page <= chunk.pageEnd &&
+      normalizeEvidence(chunk.text).includes(normalizedQuote)
+  );
+}
+
+function normalizeEvidence(value: string) {
+  return value.replace(/\s+/g, " ").trim().toLowerCase();
 }

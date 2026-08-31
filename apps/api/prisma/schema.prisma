@@ -20,6 +20,7 @@ model User {
   passwordHash String
   createdAt    DateTime       @default(now())
   refreshTokens RefreshToken[]
+  companies    Company[]
 }
 
 model RefreshToken {
@@ -36,6 +37,7 @@ model RefreshToken {
 
 model Company {
   id        String    @id @default(cuid())
+  ownerId   String?
   ticker    String    @unique
   name      String
   industry  String
@@ -45,6 +47,9 @@ model Company {
   memos     Memo[]
   kpis      Kpi[]
   guidance  GuidanceItem[]
+  owner     User?     @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId])
 }
 
 model Document {
@@ -55,6 +60,10 @@ model Document {
   storageKey String
   uploadedAt DateTime   @default(now())
   indexedAt  DateTime?
+  indexStatus String    @default("not_indexed")
+  indexError  String?
+  indexStartedAt DateTime?
+  indexCompletedAt DateTime?
   company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
   chunks     DocChunk[]
   kpis       Kpi[]
@@ -84,6 +93,12 @@ model Memo {
   contentMarkdown String
   createdAt       DateTime       @default(now())
   promptVersion   String
+  action          String?
+  horizon         String?
+  confidence      Int?
+  thesis          String?
+  catalysts       Json?
+  falsifiers      Json?
   company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   claims          Claim[]
   kpis            Kpi[]

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { memoTypes, runBullBearSchema, runQuarterlySchema, type AnalysisJson, type MemoType } from "@ai-stock-analyst/shared";
-import { requireUser } from "../../auth/requireUser.js";
+import { getOwnedCompany } from "../../auth/ownership.js";
 import { prisma } from "../../db/prisma.js";
 import { HttpError, sendError } from "../../lib/http.js";
 import { createEmbedding } from "../../workers/embeddings.js";
@@ -14,13 +14,14 @@ const runTypeSchema = z.enum(memoTypes).refine((value) => value === "bull" || va
 export async function runRoutes(app: FastifyInstance) {
   app.post("/api/run/quarterly", async (request, reply) => {
     try {
-      requireUser(request);
       const body = runQuarterlySchema.parse(request.body);
+      const { user } = await getOwnedCompany(request, body.companyId);
       const memo = await runAndPersist({
         type: "quarterly",
         companyId: body.companyId,
         quarter: body.quarter,
-        documentId: body.documentId
+        documentId: body.documentId,
+        userId: user.id
       });
       return serializeMemo(memo);
     } catch (error) {
@@ -30,12 +31,13 @@ export async function runRoutes(app: FastifyInstance) {
 
   app.post("/api/run/:type", async (request, reply) => {
     try {
-      requireUser(request);
       const params = z.object({ type: runTypeSchema }).parse(request.params);
       const body = runBullBearSchema.parse(request.body);
+      const { user } = await getOwnedCompany(request, body.companyId);
       const memo = await runAndPersist({
         type: params.type,
-        companyId: body.companyId
+        companyId: body.companyId,
+        userId: user.id
       });
       return serializeMemo(memo);
     } catch (error) {
@@ -48,10 +50,11 @@ export async function runRoutes(app: FastifyInstance) {
 async function runAndPersist(options: {
   type: MemoType;
   companyId: string;
+  userId: string;
   quarter?: string;
   documentId?: string;
 }) {
-  const company = await prisma.company.findUnique({ where: { id: options.companyId } });
+  const company = await prisma.company.findFirst({ where: { id: options.companyId, ownerId: options.userId } });
   if (!company) throw new HttpError(404, "Company not found");
 
   const documentId =
@@ -126,6 +129,12 @@ async function persistAnalysis(options: {
       title: options.analysis.title,
       contentMarkdown: `# ${options.analysis.title}\n\n${options.analysis.summaryMarkdown}`,
       promptVersion,
+      action: options.analysis.decision.action,
+      horizon: options.analysis.decision.horizon,
+      confidence: options.analysis.decision.confidence,
+      thesis: options.analysis.decision.thesis,
+      catalysts: options.analysis.decision.catalysts,
+      falsifiers: options.analysis.decision.falsifiers,
       claims: {
         create: options.analysis.claims.map((claim) => ({
           claim: claim.claim,
@@ -142,7 +151,7 @@ async function persistAnalysis(options: {
           name: kpi.name,
           value: kpi.value,
           unit: kpi.unit,
-          sourceDocId: kpi.docName ? docIdByName.get(kpi.docName) : undefined,
+          sourceDocId: docIdByName.get(kpi.docName),
           sourceQuote: kpi.sourceQuote,
           sourcePage: kpi.page
         }))

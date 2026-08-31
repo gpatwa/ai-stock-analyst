@@ -57,6 +57,14 @@ export function CompanyDetailPage() {
 function DocumentsTab({ companyId }: { companyId: string }) {
   const queryClient = useQueryClient();
   const documents = useQuery({ queryKey: ["documents", companyId], queryFn: () => api.documents(companyId) });
+  const indexing = documents.data?.some((document) => document.indexStatus === "indexing");
+  React.useEffect(() => {
+    if (!indexing) return;
+    const timer = window.setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: ["documents", companyId] });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [companyId, indexing, queryClient]);
   const [type, setType] = React.useState<DocumentType>("10-K");
   const [file, setFile] = React.useState<File | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -134,10 +142,16 @@ function DocumentsTab({ companyId }: { companyId: string }) {
                   <td className="px-4 py-3">{document.type}</td>
                   <td className="px-4 py-3">{document.chunkCount ?? 0}</td>
                   <td className="px-4 py-3">{new Date(document.uploadedAt).toLocaleDateString()}</td>
-                  <td className="px-4 py-3 text-right">
-                    <Button size="sm" variant="outline" onClick={() => index.mutate(document.id)} disabled={index.isPending}>
-                      {index.isPending ? "Indexing..." : "Index"}
+                <td className="px-4 py-3 text-right">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => index.mutate(document.id)}
+                      disabled={index.isPending || document.indexStatus === "indexing"}
+                    >
+                      {document.indexStatus === "indexing" ? "Indexing..." : document.indexStatus === "indexed" ? "Re-index" : "Index"}
                     </Button>
+                    {document.indexStatus === "failed" ? <p className="mt-1 max-w-48 text-xs text-destructive">{document.indexError}</p> : null}
                   </td>
                 </tr>
               ))}
@@ -303,6 +317,27 @@ function MemoView({ memo }: { memo: Memo }) {
         </Button>
       </div>
 
+      {memo.decision ? (
+        <section className="rounded-md border border-primary/30 bg-accent p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-semibold">Decision frame</h3>
+            <span className="rounded-full bg-primary px-3 py-1 text-xs font-semibold uppercase text-primary-foreground">
+              {memo.decision.action.replaceAll("_", " ")}
+            </span>
+          </div>
+          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+            <Metric label="Horizon" value={memo.decision.horizon} />
+            <Metric label="Confidence" value={`${memo.decision.confidence}/100`} />
+            <Metric label="Evidence" value={`${memo.claims.length} cited claims`} />
+          </div>
+          <p className="mt-4 text-sm leading-6">{memo.decision.thesis}</p>
+          <div className="mt-5 grid gap-5 sm:grid-cols-2">
+            <DecisionList title="Catalysts" items={memo.decision.catalysts.map((item) => `${item.text} (${item.timing})`)} />
+            <DecisionList title="Falsifiers" items={memo.decision.falsifiers.map((item) => `${item.text} (${item.trigger})`)} />
+          </div>
+        </section>
+      ) : null}
+
       <section className="rounded-md border border-border bg-white p-5">
         <h3 className="font-semibold">Summary</h3>
         <div className="mt-3 whitespace-pre-wrap text-sm leading-6">{memo.contentMarkdown.replace(/^# .+\n\n/, "")}</div>
@@ -335,6 +370,24 @@ function MemoView({ memo }: { memo: Memo }) {
         rows={memo.guidance.map((item) => [item.quarter, item.guidedQuote, item.actualQuote, item.delta, item.assessment])}
       />
     </article>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="mt-1 text-lg font-semibold capitalize">{value}</p>
+    </div>
+  );
+}
+
+function DecisionList({ title, items }: { title: string; items: string[] }) {
+  return (
+    <div>
+      <h4 className="text-sm font-semibold">{title}</h4>
+      {items.length ? <ul className="mt-2 space-y-2 text-sm text-muted-foreground">{items.map((item) => <li key={item}>{item}</li>)}</ul> : <p className="mt-2 text-sm text-muted-foreground">None supported by the source set.</p>}
+    </div>
   );
 }
 

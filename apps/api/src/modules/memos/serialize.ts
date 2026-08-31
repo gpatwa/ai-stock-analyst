@@ -16,6 +16,12 @@ export function serializeMemo(memo: {
   contentMarkdown: string;
   createdAt: Date;
   promptVersion: string;
+  action: string | null;
+  horizon: string | null;
+  confidence: number | null;
+  thesis: string | null;
+  catalysts: unknown;
+  falsifiers: unknown;
   claims: Array<{
     id: string;
     claim: string;
@@ -52,6 +58,17 @@ export function serializeMemo(memo: {
     contentMarkdown: memo.contentMarkdown,
     createdAt: toIsoDate(memo.createdAt),
     promptVersion: memo.promptVersion,
+    decision:
+      memo.action && memo.horizon && memo.confidence !== null && memo.thesis
+        ? {
+            action: memo.action,
+            horizon: memo.horizon,
+            confidence: memo.confidence,
+            thesis: memo.thesis,
+            catalysts: Array.isArray(memo.catalysts) ? memo.catalysts : [],
+            falsifiers: Array.isArray(memo.falsifiers) ? memo.falsifiers : []
+          }
+        : undefined,
     claims: memo.claims,
     kpis: memo.kpis.map((kpi) => ({
       id: kpi.id,

@@ -22,8 +22,9 @@ function serializeCompany(company: {
 export async function companyRoutes(app: FastifyInstance) {
   app.get("/api/companies", async (request, reply) => {
     try {
-      requireUser(request);
+      const user = requireUser(request);
       const companies = await prisma.company.findMany({
+        where: { ownerId: user.id },
         orderBy: { ticker: "asc" }
       });
       return companies.map(serializeCompany);
@@ -34,10 +35,10 @@ export async function companyRoutes(app: FastifyInstance) {
 
   app.post("/api/companies", async (request, reply) => {
     try {
-      requireUser(request);
+      const user = requireUser(request);
       const body = createCompanySchema.parse(request.body);
       const company = await prisma.company.create({
-        data: body
+        data: { ...body, ownerId: user.id }
       });
       return reply.status(201).send(serializeCompany(company));
     } catch (error) {
@@ -47,10 +48,10 @@ export async function companyRoutes(app: FastifyInstance) {
 
   app.get("/api/companies/:companyId", async (request, reply) => {
     try {
-      requireUser(request);
+      const user = requireUser(request);
       const params = zParams(request.params);
       const company = await prisma.company.findUnique({
-        where: { id: params.companyId }
+        where: { id: params.companyId, ownerId: user.id }
       });
       if (!company) throw new HttpError(404, "Company not found");
       return serializeCompany(company);
@@ -61,11 +62,13 @@ export async function companyRoutes(app: FastifyInstance) {
 
   app.put("/api/companies/:companyId", async (request, reply) => {
     try {
-      requireUser(request);
+      const user = requireUser(request);
       const params = zParams(request.params);
       const body = updateCompanySchema.parse(request.body);
+      const existing = await prisma.company.findFirst({ where: { id: params.companyId, ownerId: user.id } });
+      if (!existing) throw new HttpError(404, "Company not found");
       const company = await prisma.company.update({
-        where: { id: params.companyId },
+        where: { id: existing.id },
         data: body
       });
       return serializeCompany(company);
@@ -76,10 +79,12 @@ export async function companyRoutes(app: FastifyInstance) {
 
   app.delete("/api/companies/:companyId", async (request, reply) => {
     try {
-      requireUser(request);
+      const user = requireUser(request);
       const params = zParams(request.params);
+      const existing = await prisma.company.findFirst({ where: { id: params.companyId, ownerId: user.id } });
+      if (!existing) throw new HttpError(404, "Company not found");
       await prisma.company.delete({
-        where: { id: params.companyId }
+        where: { id: existing.id }
       });
       return { ok: true };
     } catch (error) {

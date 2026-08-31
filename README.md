@@ -85,14 +85,18 @@ Self-hosted monorepo for quote-first equity research memos. The app stores compa
 3. Upload a PDF or transcript under Documents.
 4. Click Index. The API extracts text, chunks it, embeds it, and stores vectors in Postgres.
 5. Run a bull, bear, or quarterly memo.
-6. Review Outputs. Every saved claim includes a quote, document name, and page. Markdown export is available from the memo view.
+6. Review Outputs. Every saved claim includes a quote, document name, and page. Quotes are checked against the cited indexed source before a memo is saved. Markdown export is available from the memo view.
+
+The seed creates `demo@example.com` with password `demo-password-123` and assigns the seeded NVIDIA company to that account. Change this immediately outside local development.
 
 ## API Notes
 
 - All request bodies and route params are validated with Zod.
+- Company, document, memo, and indexing routes are scoped to the authenticated account.
 - Shared request and response types live in `packages/shared`.
 - pgvector similarity search uses raw SQL because Prisma treats vector columns as unsupported scalar fields.
 - Quarterly runs use the selected document. If none is selected, the API uses the newest indexed transcript or press release.
+- Document indexing is tracked as a background job in the API process. For durable multi-instance workers, replace the in-process boundary with Redis/BullMQ or a database-backed queue.
 
 ## Commands
 
@@ -104,3 +108,10 @@ pnpm db:generate
 pnpm db:migrate
 pnpm db:seed
 ```
+
+## Analyst Platform Roadmap
+
+- Completed foundation: account-scoped research, tracked asynchronous indexing, source-quote verification, and structured decision frames with action, horizon, confidence, catalysts, and falsifiers.
+- Next: add a provider-backed market-data and estimates adapter with point-in-time snapshots and benchmark/sector context.
+- Then: add normalized financial statements, DCF/comps, bull/base/bear sensitivities, portfolio positions, exposure limits, and thesis/catalyst monitoring.
+- Before automated recommendations: add walk-forward backtests, paper trading, slippage/fee assumptions, forecast calibration, and drawdown reporting.
